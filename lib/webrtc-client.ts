@@ -272,7 +272,8 @@ export class WebRTCClient {
             this.onParticipantJoined(participant.socketId, participant.name, participant.id)
           }
           console.log("[WebRTC]       → About to create peer connection to:", participant.socketId)
-          await this.createPeerConnection(participant.socketId, participant.name, participant.id)
+          // I am the NEW user joining, so I create the offer to existing participants
+          await this.createPeerConnection(participant.socketId, participant.name, participant.id, true)
           console.log("[WebRTC]       ✅ Peer connection created for:", participant.socketId)
         }
         console.log("[WebRTC]   ✅ Finished creating connections to existing participants")
@@ -329,7 +330,8 @@ export class WebRTCClient {
               console.log("[WebRTC]       → Triggering onParticipantJoined callback")
               this.onParticipantJoined(participant.socketId, participant.name, participant.id)
             }
-            await this.createPeerConnection(participant.socketId, participant.name, participant.id)
+            // I am the NEW user, so I create the offer to existing participants
+            await this.createPeerConnection(participant.socketId, participant.name, participant.id, true)
             console.log("[WebRTC]     - ✅ Peer connection created for:", participant.socketId)
           } else {
             console.log("[WebRTC]     - ✅ Connection already exists for:", participant.socketId)
@@ -364,7 +366,8 @@ export class WebRTCClient {
         if (this.onParticipantJoined) {
           this.onParticipantJoined(data.socketId, data.name, data.id)
         }
-        await this.createPeerConnection(data.socketId, data.name, data.id)
+        // I am the NEW user, so I create the offer to existing participants
+        await this.createPeerConnection(data.socketId, data.name, data.id, true)
       } else {
         console.log("[WebRTC]   - Connection already exists, ensuring participant is in UI")
         if (this.onParticipantJoined) {
@@ -402,7 +405,9 @@ export class WebRTCClient {
       console.log("[WebRTC]   → Attempting to create peer connection to new participant:", data.name, data.socketId)
       console.log("[WebRTC]   - My socketId:", mySocketId, "Their socketId:", data.socketId)
       try {
-        await this.createPeerConnection(data.socketId, data.name, data.id)
+        // I am an EXISTING user, so I wait for the new participant to send me an offer
+        // The new user will create offers to all existing participants via their room-joined handler
+        await this.createPeerConnection(data.socketId, data.name, data.id, false)
       } catch (error) {
       }
     })
@@ -613,11 +618,18 @@ export class WebRTCClient {
 
   /**
    * Create optimized peer connection with advanced configuration
+   * @param socketId - The socket ID of the remote participant
+   * @param name - The name of the remote participant
+   * @param id - The ID of the remote participant
+   * @param shouldCreateOffer - Whether this client should create and send the offer.
+   *                            TRUE when: I am joining a room and connecting to existing participants (room-joined)
+   *                            FALSE when: Someone new joins and I'm already in the room (participant-joined)
+   *                            This ensures the NEW user always initiates the WebRTC connection to existing users.
    */
-  private async createPeerConnection(socketId: string, name: string, id: string) {
+  private async createPeerConnection(socketId: string, name: string, id: string, shouldCreateOffer: boolean = true) {
     const mySocketId = this.socket?.id
-    console.log("[WebRTC] 🔗 createPeerConnection called for:", name, "socketId:", socketId, "mySocketId:", mySocketId)
-    
+    console.log("[WebRTC] 🔗 createPeerConnection called for:", name, "socketId:", socketId, "mySocketId:", mySocketId, "shouldCreateOffer:", shouldCreateOffer)
+
     if (socketId === mySocketId) {
       console.log("[WebRTC] ⚠️  Skipping connection to self:", socketId)
       return
@@ -627,14 +639,12 @@ export class WebRTCClient {
       console.log("[WebRTC] ⚠️  Peer connection already exists for:", name, socketId)
       return
     }
-    
-    const shouldCreateOffer = !mySocketId || !socketId || mySocketId <= socketId
-    
+
     if (!shouldCreateOffer) {
-      console.log("[WebRTC] ℹ️  Participant with smaller socket ID will create offer:", name, socketId, "(my ID:", mySocketId, "> their ID:", socketId, ")")
+      console.log("[WebRTC] ℹ️  Waiting for offer from new participant:", name, socketId)
       console.log("[WebRTC]   → Creating peer connection but waiting for their offer...")
     } else {
-      console.log("[WebRTC] ✅ I will create the offer (my ID:", mySocketId, "<= their ID:", socketId, ")")
+      console.log("[WebRTC] ✅ I will create the offer to existing participant:", name, socketId)
     }
     
     console.log("[WebRTC] 🎬 Creating optimized peer connection to:", name, "socketId:", socketId)
